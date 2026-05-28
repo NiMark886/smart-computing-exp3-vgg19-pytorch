@@ -1,0 +1,81 @@
+import os
+import torch
+import torch.nn as nn
+import time
+from PIL import Image
+from torchvision import transforms
+
+os.putenv('MLU_VISIBLE_DEVICES','')
+cfgs = [64,'R', 64,'R', 'M', 128,'R', 128,'R', 'M',
+       256,'R', 256,'R', 256,'R', 256,'R', 'M',
+       512,'R', 512,'R', 512,'R', 512,'R', 'M',
+        512,'R', 512,'R', 512,'R', 512,'R', 'M']
+
+IMAGE_PATH = 'data/strawberries.jpg'
+VGG_PATH = 'models/vgg19.pth'
+
+def vgg19():
+    layers = [
+        'conv1_1', 'relu1_1', 'conv1_2', 'relu1_2', 'pool1',
+        'conv2_1', 'relu2_1', 'conv2_2', 'relu2_2', 'pool2',
+        'conv3_1', 'relu3_1', 'conv3_2', 'relu3_2', 'conv3_3','relu3_3', 'conv3_4', 'relu3_4', 'pool3',
+        'conv4_1', 'relu4_1', 'conv4_2', 'relu4_2', 'conv4_3','relu4_3', 'conv4_4', 'relu4_4', 'pool4',
+        'conv5_1', 'relu5_1', 'conv5_2', 'relu5_2', 'conv5_3','relu5_3', 'conv5_4', 'relu5_4', 'pool5',
+        'flatten', 'fc6', 'relu6','fc7', 'relu7', 'fc8', 'softmax'
+    ]
+    layer_container = nn.Sequential()
+    in_channels = 3
+    num_classes = 1000
+    conv_cfgs = [c for c in cfgs if isinstance(c, int)]
+    cfg_idx = 0
+    for i, layer_name in enumerate(layers):
+        if layer_name.startswith('conv'):
+            out_channels = conv_cfgs[cfg_idx]
+            cfg_idx += 1
+            layer_container.add_module(layer_name, nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1))
+            in_channels = out_channels
+        elif layer_name.startswith('relu'):
+            layer_container.add_module(layer_name, nn.ReLU(inplace=True))
+        elif layer_name.startswith('pool'):
+            layer_container.add_module(layer_name, nn.MaxPool2d(kernel_size=2, stride=2))
+        elif layer_name == 'flatten':
+            layer_container.add_module(layer_name, nn.Flatten())
+        elif layer_name == 'fc6':
+            layer_container.add_module(layer_name, nn.Linear(25088, 4096))
+        elif layer_name == 'fc7':
+            layer_container.add_module(layer_name, nn.Linear(4096, 4096))
+        elif layer_name == 'fc8':
+            layer_container.add_module(layer_name, nn.Linear(4096, num_classes))
+        elif layer_name == 'softmax':
+            layer_container.add_module(layer_name, nn.Softmax(dim=1))
+    return layer_container
+
+
+def load_image(path):
+    image = Image.open(path).convert('RGB')
+    transform = transforms.Compose([transforms.Resize(256),
+                                  transforms.CenterCrop(224),
+                                  transforms.ToTensor(),
+                                  transforms.Normalize(mean=[0.485, 0.456, 0.406],
+                                                      std=[0.229, 0.224, 0.225])])
+    image = transform(image)
+    image = image.unsqueeze(0)
+    return image
+
+if __name__ == '__main__':
+    input_image = load_image(IMAGE_PATH)
+    net = vgg19()
+    net.load_state_dict(torch.load(VGG_PATH, map_location='cpu'))
+    net.eval()
+    st = time.time()
+    prob = net(input_image)
+    print("cpu infer time:{:.3f} s".format(time.time()-st))
+    with open('./labels/imagenet_classes.txt') as f:
+        classes = [line.strip() for line in f.readlines()]
+        _, indices = torch.sort(prob, descending=True)
+    print("Classification result: id = %s, prob = %f " % (classes[indices[0][0]], prob[0][indices[0][0]].item()))
+    if classes[indices[0][0]] == 'strawberry':
+       print('TEST RESULT PASS.')
+    else:
+       print('TEST RESULT FAILED.')
+       exit()
